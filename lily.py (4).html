@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>lily.py</title>
+<meta name="claude:search" content="Анимация одной большой розовой лилии, собранной из случайных букв и символов на чёрном фоне, в стиле терминальной программы lily.py. Стебель вырастает, раскрывается цветок с тычинками, летит пыльца, сверху счётчики лепестков и букв. Цикл повторяется бесконечно.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+  :root { color-scheme: dark; --bg: #000; --dim: #8a8f98; }
+  html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #hud { position: fixed; left: 0; right: 0; top: 0; display: flex; justify-content: space-between;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 0; pointer-events: none;
+    font: 11px/1.5 "Courier New", Courier, monospace; color: var(--dim); box-sizing: border-box; }
+  #hud b { color: #e8e8e8; font-size: 12px; }
+  #hud span { color: #cfd2d8; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div><b>lily.py</b><br><span id="l1"></span><br><span id="l2"></span></div><div id="tm"></div></div>
+<script>
+(function () {
+  var cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  var e1 = document.getElementById('l1'), e2 = document.getElementById('l2'), etm = document.getElementById('tm');
+  var W = 0, H = 0, dpr = 1, UNIT = 6, CW = 3, CHH = 5, cols = 0, rows = 0, dep, dH, dS, dL, dC;
+  var LET = 'abcdefghijklmnopqrstuvwxyzaeioustnrl$#@%&*|/\\(){}[]<>=+-~;:!?';
+  var SPEC = '.*o|!Il1';
+  var T = 34, S = {}, dust = [], last = 0, GY = [], zOff = 0, bendNow = 0;
+  var BR = [[0.14, -0.17, 0.15, 0.26, 1, 0], [0.16, 0.19, 0.17, 0.27, 0.9, 2], [0.12, -0.28, 0.29, 0.3, 1, 1], [0.18, 0.3, 0.3, 0.3, 0.85, 0], [0.15, 0.06, 0.07, 0.22, 0.55, 1], [0.1, -0.36, 0.43, 0.26, 0.95, 3], [0.13, 0.37, 0.45, 0.26, 0.7, 0], [0.11, -0.1, 0.35, 0.25, 0.9, 2], [0.17, 0.14, 0.04, 0.2, 0.65, 0]];
+  var fadeNow = 1, seedNow = 0;
+
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+  function hash(n) { var x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+  function ease(t) { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); }
+
+  function genGY() {
+    GY = [];
+    var sc = Math.min(W, H * 0.9);
+    var gs = Math.random() < 0.5 ? 1 : -1;
+    for (var i = 0; i < 85; i++) GY.push([W / 2 + gs * rnd(-0.22, 0.38) * sc, H * rnd(0.2, 0.7), rnd(9, 22)]);
+  }
+
+  function newCycle(now) {
+    S.t0 = now; S.hue = rnd(324, 350); S.rot = rnd(0, 1.05); S.sway = rnd(-55, 55); S.lean = rnd(-0.07, 0.07); S.tilt = rnd(0.8, 1.05); S.br = BR.map(function (b, i) { return [b[0] + rnd(-0.03, 0.03), b[1] * rnd(0.8, 1.15) + S.lean, b[2] * rnd(0.85, 1.15), b[3] * rnd(0.8, 1.25), Math.min(1, b[4] * rnd(0.7, 1.15)), [0, 0, 1, 2, 3][Math.floor(Math.random() * 5)], 9 + i * 0.9 + rnd(0, 3)]; });
+    S.seed = rnd(0, 1000); S.pollen = []; S.acc = 0; genGY();
+  }
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W * dpr); cv.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    UNIT = Math.max(5, Math.round(Math.min(W, H) / 80)); CW = Math.max(3, Math.round(Math.min(W, H) / 150)); CHH = Math.round(CW * 1.6);
+    ctx.font = Math.round(CW * 1.65) + 'px "Courier New", Courier, monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    cols = Math.ceil(W / CW) + 1; rows = Math.ceil(H / CHH) + 1;
+    var n = cols * rows;
+    dep = new Float32Array(n); dH = new Float32Array(n); dS = new Float32Array(n);
+    dL = new Float32Array(n); dC = new Uint8Array(n);
+    dust = []; genGY();
+    for (var i = 0; i < 45; i++) dust.push({ x: W / 2 + rnd(-0.32, 0.32) * W, y: rnd(0, H), v: rnd(2, 8), ph: rnd(0, 6.28), pink: Math.random() < 0.4 });
+  }
+
+  function put(x, y, z, h, s, l, c) {
+    if (x < 0 || y < 0) return;
+    var ix = (x / CW) | 0, iy = (y / CHH) | 0;
+    if (ix >= cols || iy >= rows) return;
+    var i = iy * cols + ix;
+    if (z <= dep[i]) return;
+    if (fadeNow < 1 && hash(i * 1.37 + seedNow) > fadeNow) return;
+    dep[i] = z; dH[i] = h; dS[i] = s; dL[i] = l; dC[i] = c || 0;
+  }
+
+  function stemPt(s, time) {
+    var wind = Math.sin(time * 0.6 + S.seed) * 9 + Math.sin(time * 1.5 + S.seed * 2) * 3;
+    var x0 = W / 2, y0 = H + 10, x2 = W / 2 + S.sway, y2 = H * 0.5;
+    var cx = W / 2 - S.sway * 0.9, cy = H * 0.76;
+    var a = (1 - s) * (1 - s), b = 2 * (1 - s) * s, c = s * s;
+    return [a * x0 + b * cx + c * x2 + wind * s * s, a * y0 + b * cy + c * y2];
+  }
+
+  function drawStem(g, time) {
+    var len = H * 0.6, n = Math.ceil(len / (CW * 0.5) * g) + 1, hw = UNIT * 0.6;
+    for (var i = 0; i <= n; i++) {
+      var s = g * i / n, p = stemPt(s, time), sn = s * 11, ring = Math.exp(-Math.pow((sn - Math.round(sn)) * 5, 2)), w = hw * (1.15 - 0.5 * s) * (1 + 0.1 * ring);
+      var k = Math.ceil(w * 2 / (CW * 0.6));
+      for (var d = -k; d <= k; d++) {
+        var u = d / k, kk = hash(S.seed + i * 3 + d);
+        var nz = Math.sqrt(Math.max(0, 1 - u * u)), lit = Math.max(0, -0.6 * u + 0.8 * nz);
+        var rdg = Math.sin(u * 9 + S.seed + s * 2);
+        var l = 12 + lit * 17 + (u > 0.8 ? 5 : 0) + rdg * 2 + kk * 5 - ring * 5;
+        var sh = 125 + kk * 10 - s * 8, ss = 62 + lit * 10, cc = rdg > 0.75 ? 4 + ((kk * 4.99) | 0) : 0;
+        if (s < 0.45 && kk > 0.95) { sh = 345; ss = 35; l = 26; cc = 0; }
+        put(p[0] + u * w, p[1], -300, sh, ss, l, cc);
+      }
+    }
+    [0.05, 0.1, 0.15, 0.2, 0.26, 0.32, 0.38, 0.44, 0.5, 0.56, 0.62].forEach(function (sl, idx) {
+      var lg = ease((g - sl) / 0.3);
+      if (lg <= 0) return;
+      var dir = hash(S.seed + idx * 5) > 0.5 ? 1 : -1, b = stemPt(sl, time), ll = H * (0.17 - 0.135 * sl) * (0.72 + 0.56 * hash(S.seed + idx * 9)) * lg, nn = Math.ceil(ll / (CW * 0.6));
+      for (var j = 1; j <= nn; j++) {
+        var s2 = j / nn, w2 = Math.pow(Math.sin(Math.PI * Math.pow(s2, 0.8)), 0.9) * UNIT * 0.95 * lg;
+        for (var u = -1; u <= 1.001; u += 1 / Math.max(1, Math.ceil(w2 / (CW * 0.5)))) {
+          var px = b[0] + dir * (s2 * ll * 0.35 + s2 * s2 * ll * 0.3) * (0.6 + 0.9 * hash(S.seed + idx * 2)) + u * w2 * 0.6 + Math.sin(time * 0.9 + idx) * s2 * 2, py = b[1] - s2 * ll * 0.85 + u * w2 * 0.2;
+          var q = hash(S.seed + idx * 50 + j * 7 + u * 3);
+          put(px, py, idx % 2 ? -250 : -320, 120 + q * 12, 50, 13 + q * 7 + (Math.abs(u) < 0.14 ? 8 : 0) + (u * dir > 0.3 ? 3 : 0) + s2 * 3);
+        }
+      }
+    });
+  }
+
+  function drawBranch(sa, bx, by, bg, time) {
+    var A = stemPt(sa, time), B = [bx, by], C = [A[0] + (B[0] - A[0]) * (0.15 + bendNow), B[1] + (A[1] - B[1]) * (0.45 + bendNow * 0.5)];
+    var n = Math.ceil((Math.abs(A[1] - B[1]) + Math.abs(A[0] - B[0])) / (CW * 0.5) * bg) + 1;
+    for (var i = 0; i <= n; i++) {
+      var s = bg * i / n, a = (1 - s) * (1 - s), b = 2 * (1 - s) * s, c = s * s;
+      var x = a * A[0] + b * C[0] + c * B[0], y = a * A[1] + b * C[1] + c * B[1];
+      for (var d = -1; d <= 1; d++) put(x + d * CW * 0.6, y, -290, 128, 55, 20 + (d ? 0 : 8));
+    }
+    var e = bg >= 1 ? 1 : bg, t = 0, a2 = (1 - e) * (1 - e), b2 = 2 * (1 - e) * e, c2 = e * e;
+    return [a2 * A[0] + b2 * C[0] + c2 * B[0], a2 * A[1] + b2 * C[1] + c2 * B[1]];
+  }
+
+  function drawFlower(cx, cy, size, open, rot, tilt, P, seed, time) {
+    var sT = Math.sin(tilt), cT = Math.cos(tilt), info = { po: 0, an: [] };
+    for (var i = 0; i < 6; i++) {
+      var a = rot + i * Math.PI / 3 + (hash(seed + i * 5) - 0.5) * 0.28, inner = i % 2;
+      var o = ease((open - i * 0.05) / 0.7);
+      if (o > 0.98) info.po++;
+      var jl = 0.88 + 0.24 * hash(seed + i * 9), Lp = size * (inner ? 1.15 : 1.25) * jl, Wp = size * (inner ? 0.34 : 0.27) * (0.92 + 0.16 * hash(seed + i * 4));
+      var n = Math.ceil(Lp / (CW * 0.5)), ds = Lp / n, nu = Math.max(2, Math.ceil(Wp / (CW * 0.45)));
+      var r = Wp * 0.5 * (1 - o) + size * 0.04, z = 0, ca = Math.cos(a), sa = Math.sin(a);
+      for (var si = 1; si <= n; si++) {
+        var s = si / n;
+        var phi = o * (0.35 + 0.55 * s + 0.9 * s * s) - (1 - o) * 0.35 * s * s;
+        r += Math.sin(phi) * ds; z += Math.cos(phi) * ds;
+        var wave = 1 + 0.1 * Math.sin(s * 11 + i * 2 + seed) * s;
+        var w = Wp * Math.pow(Math.sin(Math.PI * Math.min(1, s * 0.9 + 0.05)), 0.7) * wave * (0.7 + 0.3 * o);
+        for (var ui = -nu; ui <= nu; ui++) {
+          var u = ui / nu, d = u * u * Wp * 0.5 * (1 - o * 0.4);
+          var rr = r - Math.cos(phi) * d, zz = z + Math.sin(phi) * d, lat = u * w;
+          var X = rr * ca - lat * sa, Y = rr * sa + lat * ca;
+          var sx = cx + X, sy = cy - zz * cT - Y * sT, dp = zz * sT - Y * cT + zOff;
+          var k = hash(seed + i * 131 + si * 17 + ui * 3.3), au = Math.abs(u);
+          var h = P.h, sat = P.s;
+          var l = P.l + s * 14 + au * au * au * 14 + Math.sin(phi) * 8 - (1 - s) * 16;
+          if (s < 0.2) { h = 38; sat = 80; l = 38 + s * 50; }
+          else if (au < 0.12 && s < 0.75) { h = P.h + 6; sat = Math.min(100, P.s + 12); l -= 8; }
+          if (k > 0.93 && s > 0.12 && s < 0.6 && au < 0.7) { h = P.h - 12; sat = 90; l = P.l - 24; }
+          if (o < 0.25) { var m = Math.min(1, o / 0.25 + Math.max(0, s - 0.55) * 1.5); h = 112 + (h - 112) * m; sat = 45 + (sat - 45) * m; }
+          l += Math.sin(time * 2.5 + si * 0.4 + i) * 3 + Math.sin(s * 13 + u * 2.5 + i) * 2.5;
+          l += zOff * 0.12;
+          if (s > 0.15 && Math.abs(Math.sin(u * 7 + i)) > 0.93) l += 9;
+          put(sx, sy, dp, h, sat, l);
+        }
+      }
+    }
+    if (open > 0.3) {
+      var ao = ease((open - 0.3) / 0.5);
+      for (var f = 0; f < 4; f++) {
+        var pist = f === 3, fa = pist ? rot + 0.2 : rot + 0.4 + f * 2.094;
+        var len = size * (pist ? 1.0 : 0.8) * ao, steps = Math.max(3, Math.floor(len / (CW * 0.6)));
+        for (var q = 1; q <= steps; q++) {
+          var t = q / steps, r2 = len * (pist ? 0.35 : 0.7) * t, z2 = len * (0.5 * t - (pist ? 0.1 : 0.35) * t * t) + size * 0.05;
+          var X2 = r2 * Math.cos(fa), Y2 = r2 * Math.sin(fa);
+          var sx2 = cx + X2, sy2 = cy - z2 * cT - Y2 * sT, dp2 = z2 * sT - Y2 * cT + 8 + zOff;
+          if (q >= steps - 1 && !pist) {
+            for (var ax = -3; ax <= 3; ax++) for (var ay = -2; ay <= 2; ay++) if (ax * ax / 9 + ay * ay / 4 <= 1.1) put(sx2 + ax * CW * 0.8, sy2 + ay * CHH * 0.8, dp2 + 1, 22, 100, 48 + (ax < 1 && ay < 1 ? 12 : 0));
+            if (q === steps) info.an.push([sx2, sy2]);
+          } else if (q === steps && pist) put(sx2, sy2, dp2 + 1, 95, 60, 75);
+          else put(sx2, sy2, dp2, pist ? 95 : 70, 60, 55);
+        }
+      }
+    }
+    return info;
+  }
+
+  function drawGrid() {
+    var cnt = 0, nL = LET.length;
+    for (var iy = 0; iy < rows; iy++) {
+      for (var ix = 0; ix < cols; ix++) {
+        var i = iy * cols + ix;
+        if (dep[i] < -1e8) continue;
+        cnt++;
+        var l = dL[i], hh = hash(i * 0.73), chr;
+        if (dC[i]) chr = SPEC.charAt(dC[i] - 1);
+        else {
+          var fl = hh < 0.15 ? Math.floor(performance.now() / 350 + hh * 40) : 0, rr = hash(i * 3.1 + fl);
+          if (l < 24) chr = '.:,;\'`'.charAt((rr * 6) | 0);
+          else if (l < 40) chr = 'cvuxzrnsaeo=+<>'.charAt((rr * 15) | 0);
+          else if (l < 56) chr = 'abdeghkpqytfjlw*/(){}[]'.charAt((rr * 23) | 0);
+          else chr = 'BDEGHKMNRWQ&@#$%8mw0'.charAt((rr * 20) | 0);
+        }
+        var disp = Math.max(16, Math.min(90, 18 + l * 0.8));
+        ctx.fillStyle = 'hsl(' + (dH[i] | 0) + ',' + (dS[i] | 0) + '%,' + (disp | 0) + '%)';
+        ctx.fillText(chr, ix * CW + CW / 2, iy * CHH + CHH / 2);
+      }
+    }
+    return cnt;
+  }
+
+  function frame(now) {
+    var dt = Math.min(0.1, (now - last) / 1000); last = now;
+    var time = now / 1000, t = (now - S.t0) / 1000;
+    if (t >= T) { newCycle(now); t = 0; }
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    dep.fill(-1e9);
+    var g = ease(t / 9), open = ease((t - 10) / 9), fade = t > 28 ? 1 - ease((t - 28) / 6) : 1;
+    var bg = ease((t - 5) / 5), grow = ease((t - 6) / 6), nb = 0;
+    var size = Math.min(W * 0.27, H * 0.25) * (0.18 + 0.82 * grow) * (0.5 + 0.5 * open);
+    var P = { h: S.hue, s: 72, l: 50 }, info = { po: 0, an: [] }, fx = 0, fy = 0;
+    fadeNow = fade; seedNow = S.seed;
+    drawStem(g, time);
+    if (bg > 0.02) {
+      var Fs = Math.min(W * 0.27, H * 0.25), Sc = Math.min(W, H * 0.9);
+      S.br.forEach(function (b, bi) {
+        var bgi = ease((t - 6 - bi * 0.8) / 5); if (bgi <= 0.02) return; if (bgi > 0.9) nb++;
+        var bx = W / 2 + b[1] * Sc * 1.12, by = H * (b[2] * 0.92 + 0.14);
+        bendNow = (hash(S.seed + bi * 3) - 0.5) * 0.5;
+        var e = drawBranch(b[0], bx, by, bgi, time);
+        var ob = b[4] * ease((t - b[6]) / 8), PL = [{ h: S.hue, s: 72, l: 50 }, { h: 24, s: 92, l: 52 }, { h: S.hue + 10, s: 45, l: 70 }, { h: 340, s: 20, l: 84 }][b[5]];
+        PL = { h: PL.h + (hash(S.seed + bi * 11) - 0.5) * 14, s: PL.s, l: PL.l + (hash(S.seed + bi * 13) - 0.5) * 14 };
+        zOff = -60 - bi * 8;
+        if (bgi > 0.3) drawFlower(e[0], e[1], Fs * b[3] * (1 + 0.85 * ob) * bgi, ob + 0.03, 0.3 * bi, 0.3 + 0.55 * ob, PL, S.seed + bi * 77, time);
+        zOff = 0;
+      });
+    }
+    GY.forEach(function (q, qi) {
+      var ge = ease((t - q[2]) / 3);
+      if (ge <= 0) return;
+      for (var k2 = 0; k2 < 7; k2++) {
+        var ang = k2 * 0.9 + qi, rr2 = (k2 ? 1 : 0) * UNIT * 0.55 * ge;
+        put(q[0] + Math.cos(ang) * rr2, q[1] + Math.sin(ang) * rr2 * 0.8, -200, 0, 0, 62 + hash(qi * 7 + k2) * 20);
+      }
+    });
+    if (g > 0.6 && grow > 0.02) {
+      var top = stemPt(Math.min(1, g), time);
+      fx = top[0]; fy = top[1];
+      info = drawFlower(fx, fy, size, open, S.rot, S.tilt, P, S.seed, time);
+    }
+    fadeNow = 1;
+    // пыльца
+    var pl = S.pollen;
+    if (open > 0.75 && t < 28 && info.an.length) {
+      S.acc += dt * 14;
+      while (S.acc >= 1) {
+        S.acc -= 1;
+        if (pl.length < 96) {
+          var an = info.an[Math.floor(Math.random() * info.an.length)];
+          pl.push({ x: an[0], y: an[1], vx: rnd(-14, 14), vy: rnd(-30, -8), life: rnd(5, 8), age: 0, c: 1 + Math.floor(Math.random() * 3) });
+        }
+      }
+    }
+    for (var j = pl.length - 1; j >= 0; j--) {
+      var q = pl[j]; q.age += dt; q.vy += 14 * dt; q.x += q.vx * dt; q.y += q.vy * dt;
+      if (q.age > q.life || q.y > H) { pl.splice(j, 1); continue; }
+      var pl2 = 60 * (1 - q.age / q.life) + 25, ph = 38 + Math.sin(q.age * 4) * 8;
+      put(q.x, q.y, 600, ph, 95, pl2, q.c); put(q.x + CW, q.y, 600, ph, 95, pl2 * 0.8, 1); put(q.x, q.y + CHH, 600, ph, 95, pl2 * 0.8, 1);
+    }
+    for (var di = 0; di < dust.length; di++) {
+      var D = dust[di];
+      D.y -= D.v * dt; D.x += Math.sin(time * 0.8 + D.ph) * 0.2;
+      if (D.y < -5) { D.y = H + 5; D.x = W / 2 + rnd(-0.32, 0.32) * W; }
+      put(D.x, D.y, 400, D.pink ? S.hue : 130, 50, 30 + Math.sin(time * 2 + D.ph) * 6);
+    }
+    if (info.po > 0 && fade > 0.05) {
+      var gr = ctx.createRadialGradient(fx, fy - size * 0.2, 0, fx, fy - size * 0.2, size * 2.4);
+      gr.addColorStop(0, 'hsla(' + S.hue + ',80%,50%,' + (0.2 * open * fade) + ')');
+      gr.addColorStop(1, 'hsla(' + S.hue + ',80%,50%,0)');
+      ctx.fillStyle = gr;
+      ctx.fillRect(fx - size * 2.4, fy - size * 2.6, size * 4.8, size * 4.8);
+    }
+    var letters = drawGrid();
+    var st = open > 0.3 ? Math.min(3, Math.ceil(3 * ease((open - 0.3) / 0.5) - 0.01)) : 0;
+    e1.textContent = 'petals ' + info.po + '/6   stamens ' + st + '/3   pollen ' + pl.length + '   buds ' + nb + '/' + BR.length;
+    e2.textContent = 'letters ' + letters.toLocaleString('en-US');
+    etm.textContent = 't ' + t.toFixed(2) + 's';
+    requestAnimationFrame(frame);
+  }
+
+  window.addEventListener('resize', resize);
+  resize();
+  newCycle(performance.now());
+  requestAnimationFrame(function (n) { last = n; frame(n); });
+})();
+</script>
+</body>
+</html>
